@@ -14,13 +14,16 @@ namespace WebShopMVC.Models
         public string Description { get; set; }
 
         [Required]
+        [ConcurrencyCheck]
         [Column(TypeName = "decimal(9,2)")]
         public decimal Price { get; set; }
 
         [Required]
+        [ConcurrencyCheck]
         [Column(TypeName = "decimal(9,2)")]
         public decimal Quantity { get; set; }
 
+        [ConcurrencyCheck]
         [Column(TypeName = "decimal(9,2)")]
         public decimal Discount { get; set; }
 

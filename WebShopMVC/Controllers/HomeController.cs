@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Linq;
+using WebShopMVC.Services;
 using WebShopMVC.Data;
 using WebShopMVC.Extensions;
 using WebShopMVC.Models;
@@ -41,43 +41,30 @@ namespace WebShopMVC.Controllers
             return View();
         }
 
-        public IActionResult Product(int? categoryId, decimal? priceFrom, decimal? priceTo, string? sort, int? per_page, int? page)
+        public async Task<IActionResult> Product(int? categoryId, decimal? priceFrom, decimal? priceTo, string? sort, int? per_page, int? page)
         {
-            List<Product> products = _context.Product.Include(p=>p.Images).Include(p=>p.ProductCategories).ToList();
+            var query = _context.Product.AsNoTracking();
+            if (categoryId.HasValue)
+                query = query.Where(p => p.ProductCategories.Any(c => c.CategoryId == categoryId.Value));
+            if (priceFrom.HasValue) query = query.Where(p => p.Price >= priceFrom.Value);
+            if (priceTo.HasValue) query = query.Where(p => p.Price <= priceTo.Value);
 
-            if (categoryId != null)
+            int size = per_page is > 0 ? Math.Min(per_page.Value, 100) : 20;
+            int pages = (int)Math.Ceiling(await query.CountAsync() / (decimal)size);
+            int current = Math.Clamp(page ?? 1, 1, Math.Max(1, pages));
+            var ordered = sort switch
             {
-                products = products.Where(p => p.ProductCategories.Any(c => c.CategoryId == categoryId)).ToList();
-            }
-            
-            if (priceFrom != null)
-            {
-                products = products.Where(p => p.Price >= priceFrom).ToList();
-            }
+                "Price High to Low" => query.OrderByDescending(p => p.Price).ThenBy(p => p.Id),
+                "Price Low to High" => query.OrderBy(p => p.Price).ThenBy(p => p.Id),
+                "Name A to Z" => query.OrderBy(p => p.Title).ThenBy(p => p.Id),
+                "Name Z to A" => query.OrderByDescending(p => p.Title).ThenBy(p => p.Id),
+                _ => query.OrderBy(p => p.Id)
+            };
 
-            if (priceTo != null)
-            {
-                products = products.Where(p => p.Price <= priceTo).ToList();
-            }
-
-            if (sort != null)
-            {
-                if (sort == "Price High to Low") products = products.OrderByDescending(p => p.Price).ToList();
-                if (sort == "Price Low to High") products = products.OrderBy(p => p.Price).ToList();
-                if (sort == "Name A to Z") products = products.OrderBy(p => p.Title).ToList();
-                if (sort == "Name Z to A") products = products.OrderByDescending(p => p.Title).ToList();
-            }
-
-            if (per_page == null) per_page = 20;
-            if (page == null) page = 1;
-
-            ViewBag.NumberOfPages = (int)Math.Ceiling((decimal)(products.Count) / (int)per_page);
-
-            products = products.Skip((int)((page-1)*per_page)).Take((int)per_page).ToList();
-
-            ViewBag.Categories = _context.Category.ToList();
-
-            return View(products);
+            ViewBag.NumberOfPages = pages;
+            ViewBag.CurrentPage = current;
+            ViewBag.Categories = await _context.Category.AsNoTracking().ToListAsync();
+            return View(await ordered.Skip((current - 1) * size).Take(size).Include(p => p.Images).ToListAsync());
         }
 
         public IActionResult SingleProduct(int id)
@@ -89,63 +76,50 @@ namespace WebShopMVC.Controllers
             product.ProductCategories = _context.ProductCategory.Where(p => p.ProductId == id).ToList();
             foreach(var item in product.ProductCategories)
             {
-                item.CategoryTitle = _context.Category.Find(item.CategoryId).Title;
+                item.CategoryTitle = _context.Category.Find(item.CategoryId)?.Title ?? "Unavailable category";
             }
 
             return View(product);
         }
 
-        public IActionResult Order(List<string> errors)
+        private async Task<Checkout> PrepareCheckoutAsync()
         {
-            if (errors == null) errors = new List<string>();
-            string msg = CheckCart();
-            if (msg != "OK")
-            {
-                msg = "Cart: " + msg;
-                errors.Add(msg);
-            }
-            List<CartItem> cart=HttpContext.Session.GetObjectFromJson<List<CartItem>>(SessionKeyName) ?? new List<CartItem>();
-            if (cart.Count == 0)
-            {
-                ViewBag.OrderButton = "disabled=\"disabled\"";
-            }
-            decimal total = 0;
+            var cart = HttpContext.Session.GetObjectFromJson<List<CartItem>>(SessionKeyName) ?? [];
+            var checkout = await Checkout.PrepareAsync(_context, cart);
+            if (checkout.Errors.Count > 0)
+                HttpContext.Session.SetObjectAsJson(SessionKeyName, checkout.Items);
+            return checkout;
+        }
+
+        public async Task<IActionResult> Order(List<string> errors)
+        {
+            var checkout = await PrepareCheckoutAsync();
+            var cart = checkout.Items.ToList();
+            var ids = cart.Select(i => i.Product.Id).ToArray();
+            var images = await _context.Image.AsNoTracking().Where(i => ids.Contains(i.ProductId)).ToListAsync();
             foreach (var item in cart)
-            { 
-                item.Product.Images = _context.Image.Where(i => i.ProductId == item.Product.Id).ToList();
-                total += item.getTotal();
-            }
+                item.Product.Images = images.Where(i => i.ProductId == item.Product.Id).ToList();
 
-            ViewBag.TotalPrice = total;
-
-            ViewBag.Errors = errors;
-
-            Order order = HttpContext.Session.GetObjectFromJson<Order>("OrderDetails") ?? new Order();
-            ViewBag.Order = order;
-
+            if (cart.Count == 0) ViewBag.OrderButton = "disabled";
+            ViewBag.TotalPrice = checkout.Total;
+            ViewBag.Errors = errors.Concat(checkout.Errors).Distinct().ToList();
+            ViewBag.Order = HttpContext.Session.GetObjectFromJson<Order>("OrderDetails") ?? new Order();
             return View(cart);
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public IActionResult CreateOrder([Bind("Total,BillingFirstName,BillingLastName,BillingEmail,BillingPhone,BillingAddress,BillingCity,BillingZIP,BillingCountry," +
+        public async Task<IActionResult> CreateOrder([Bind("BillingFirstName,BillingLastName,BillingEmail,BillingPhone,BillingAddress,BillingCity,BillingZIP,BillingCountry," +
             "ShippingFirstName,ShippingLastName,ShippingEmail,ShippingPhone,ShippingAddress,ShippingCity,ShippingZIP,ShippingCountry,Message")] Order order, string ShippingSameAsBilling)
         {
             HttpContext.Session.SetObjectAsJson("OrderDetails", order);
             var modelErrors = new List<string>();
 
-            string msg = CheckCart();
-            if (msg != "OK")
-            {
-                msg = "Cart: " + msg;
-                modelErrors.Add(msg);
-            }
-            List<CartItem> cart = HttpContext.Session.GetObjectFromJson<List<CartItem>>(SessionKeyName) ?? new List<CartItem>();
-            if (cart.Count == 0)
-            {
-                return RedirectToAction(nameof(Order), new { errors = modelErrors });
-            }
+            var checkout = await PrepareCheckoutAsync();
+            if (checkout.Errors.Count > 0)
+                return RedirectToAction(nameof(Order), new { errors = checkout.Errors });
 
+            ModelState.Remove(nameof(order.Total));
             ModelState.Remove("ShippingSameAsBilling");
             ModelState.Remove("OrderItems");
 
@@ -155,6 +129,9 @@ namespace WebShopMVC.Controllers
             if (_signInManager.IsSignedIn(User))
             {
                 var userid = _userManager.GetUserId(User);
+                if (string.IsNullOrEmpty(userid))
+                    return Challenge();
+
                 order.UserId = userid;
                 ModelState.Remove("UserId");
             }
@@ -186,32 +163,18 @@ namespace WebShopMVC.Controllers
 
             if (ModelState.IsValid && modelErrors.Count==0)
             {
-                _context.Order.Add(order);
-                _context.SaveChanges();
-
-                int order_id = order.Id;
-
-                foreach (var item in cart)
-                { 
-                    OrderItem oi = new OrderItem()
-                    {
-                        OrderId = order_id,
-                        ProductId = item.Product.Id,
-                        Quantity = item.Quantity,
-                        Price = item.Product.Price,
-                        Discount = item.Product.Discount
-                    };
-
-                    var prod = _context.Product.Find(oi.ProductId);
-                    prod.Quantity -= oi.Quantity;
-                    _context.Update(prod);
-
-                    _context.OrderItem.Add(oi);
-                    _context.SaveChanges();
+                try
+                {
+                    await checkout.SaveAsync(order);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    modelErrors.Add("Stock or pricing changed. Please review your cart and try again.");
+                    return RedirectToAction(nameof(Order), new { errors = modelErrors });
                 }
 
-                HttpContext.Session.SetObjectAsJson(SessionKeyName, "");
-                HttpContext.Session.SetObjectAsJson("OrderDetails", "");
+                HttpContext.Session.Remove(SessionKeyName);
+                HttpContext.Session.Remove("OrderDetails");
                 return RedirectToAction(nameof(Index), new { message = "Thank you for your order :)" });
             }
             else
@@ -226,38 +189,6 @@ namespace WebShopMVC.Controllers
             }
 
             return RedirectToAction(nameof(Order), new { errors = modelErrors });
-        }
-
-        private string CheckCart()
-        {
-            List<CartItem> cart = HttpContext.Session.GetObjectFromJson<List<CartItem>>(SessionKeyName) ?? new List<CartItem>();
-            if (cart.Count == 0) return "Cart is empty!";
-
-            string message = "";
-            for (int i = 0; i < cart.Count; i++)
-            {
-                var prod = _context.Product.Find(cart[i].Product.Id);
-                if (prod.Quantity < cart[i].Quantity)
-                {
-                    cart[i].Quantity = prod.Quantity;
-                    message += " " + prod.Title + " quantity set to available quantity.";
-                }
-
-                if (cart[i].Quantity == 0)
-                { 
-                    message += " The item " + cart[i].Product.Title + " had to be removed because of no stock!";
-                    cart.RemoveAt(i);
-                    i--;
-                }
-            }
-
-            if (message.Length > 0)
-            { 
-                HttpContext.Session.SetObjectAsJson(SessionKeyName, cart);
-                return message;
-            }
-
-            return "OK";
         }
 
         [Authorize]
@@ -287,7 +218,7 @@ namespace WebShopMVC.Controllers
             order.OrderItems = _context.OrderItem.Where(o => o.OrderId == order.Id).ToList();
             foreach (var item in order.OrderItems)
             { 
-                item.ProductTitle = _context.Product.Find(item.ProductId).Title;
+                item.ProductTitle = _context.Product.Find(item.ProductId)?.Title ?? "Unavailable product";
             }
 
             return View(order);

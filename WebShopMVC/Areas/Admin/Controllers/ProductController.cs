@@ -93,7 +93,8 @@ namespace WebShopMVC.Areas.Admin.Controllers
         // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,Title,Description,Price,Quantity,Discount")] Product product)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,Title,Description,Price,Quantity,Discount")] Product product,
+            decimal originalQuantity, decimal originalPrice, decimal originalDiscount)
         {
             if (id != product.Id)
             {
@@ -107,7 +108,10 @@ namespace WebShopMVC.Areas.Admin.Controllers
             {
                 try
                 {
-                    _context.Update(product);
+                    var entry = _context.Update(product);
+                    entry.Property(p => p.Quantity).OriginalValue = originalQuantity;
+                    entry.Property(p => p.Price).OriginalValue = originalPrice;
+                    entry.Property(p => p.Discount).OriginalValue = originalDiscount;
                     await _context.SaveChangesAsync();
                 }
                 catch (DbUpdateConcurrencyException)
@@ -118,7 +122,8 @@ namespace WebShopMVC.Areas.Admin.Controllers
                     }
                     else
                     {
-                        throw;
+                        ModelState.AddModelError("", "This product changed. Reopen it from the list before editing.");
+                        return View(product);
                     }
                 }
                 return RedirectToAction(nameof(Index));
