@@ -1,12 +1,10 @@
 # WebShopMVC
 
-### ASP.NET Core MVC e-commerce application with Identity, order processing, inventory management and Docker Compose
+WebShopMVC is a .NET 10 e-commerce application built with ASP.NET Core MVC, EF Core and SQL Server. Customers can browse products, manage a cart and place orders. Administrators manage products, inventory and orders.
 
-WebShopMVC is a .NET 10 e-commerce application covering product management, catalog browsing, shopping cart operations, checkout, order history and administration.
+At checkout, the server recalculates the total using current prices and discounts. If two customers try to buy the last unit, only one order can succeed. The other customer can review the updated cart without leaving a partial order in the database.
 
-The application uses ASP.NET Core Identity for authentication and role-based authorization, Entity Framework Core with SQL Server for persistence, and Razor views for the user interface.
-
-Docker Compose provides a local development environment containing the web application and a SQL Server database.
+[Checkout implementation](WebShopMVC/Services/Checkout.cs) · [Automated tests](WebShopMVC.Tests/CheckoutTests.cs) · [Run with Docker Compose](#running-with-docker-compose)
 
 ---
 
@@ -16,13 +14,14 @@ Docker Compose provides a local development environment containing the web appli
 |---|---|
 | Authentication | ASP.NET Core Identity with confirmed-account sign-in |
 | Authorization | Role-based administration and customer order ownership checks |
-| Product catalog | Category filtering, price filtering, sorting and pagination |
+| Product catalog | SQL-side filtering, sorting and pagination with deterministic ordering |
 | Shopping cart | Session-backed cart with quantity validation and discount calculations |
-| Order processing | Billing and shipping details, order creation and order history |
-| Inventory management | Stock adjustments during order creation and deletion |
+| Order processing | A single EF Core transaction saves the order, line items and stock updates |
+| Inventory management | Optimistic concurrency checks on stock, prices and discounts |
 | Data modeling | One-to-many and many-to-many relationships with EF Core |
 | Database management | Code-First migrations applied automatically at startup |
-| Containerization | Docker Compose with SQL Server 2022 and persistent storage |
+| Containerization | Docker Compose with a SQL Server readiness check and persistent storage |
+| Automated tests | xUnit and SQLite in memory for checkout, rollback, concurrency and catalog queries |
 | Development configuration | User Secrets, environment variables and development-only Admin initialization |
 
 ---
@@ -324,9 +323,7 @@ The `.env` file is excluded from Git and the Docker build context.
 docker compose up --build
 ```
 
-The application applies database migrations and initializes the development Admin account during startup.
-
-Allow SQL Server to complete initialization before accessing the application.
+Docker Compose waits for SQL Server to pass a `SELECT 1` health check before starting the web application. The application then applies EF Core migrations and initializes the development Admin account. Open the storefront once the application logs show `Now listening on`.
 
 ### 4. Access the services
 
@@ -441,6 +438,7 @@ For SQL Server and browser verification, use the Docker Compose workflow above.
 | Database | SQL Server, Code-First migrations |
 | State management | ASP.NET Core Session, JSON serialization |
 | Presentation | Razor, Bootstrap |
+| Testing | xUnit, EF Core SQLite (in memory) |
 | Containerization | Docker, Docker Compose, SQL Server 2022 |
 | Configuration | User Secrets, environment variables, ASP.NET Core configuration |
 
@@ -450,7 +448,7 @@ For SQL Server and browser verification, use the Docker Compose workflow above.
 
 WebShopMVC demonstrates how product management, shopping cart state, customer authentication, order processing and inventory management interact within a single ASP.NET Core MVC application.
 
-The implementation uses direct EF Core access from MVC controllers, session-backed cart storage and a dedicated administration area.
+MVC controllers handle requests and query EF Core directly. The `Checkout` class validates the session cart and saves the order and inventory changes together.
 
 Docker Compose supports reproducible local development with automatic database initialization and configurable development credentials.
 
