@@ -2,6 +2,15 @@
 
 @{
 	ViewBag.Title = "Products";
+    var filters = Context.Request.Query
+        .Where(q => new[] { "categoryId", "priceFrom", "priceTo", "sort", "per_page" }.Contains(q.Key, StringComparer.OrdinalIgnoreCase))
+        .ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+    var categoryFilters = new Dictionary<string, string>(filters, StringComparer.OrdinalIgnoreCase);
+    categoryFilters.Remove("categoryId");
+    var sortFilters = new Dictionary<string, string>(filters, StringComparer.OrdinalIgnoreCase);
+    sortFilters.Remove("sort");
+    int current = ViewBag.CurrentPage;
+    int pages = ViewBag.NumberOfPages;
 }
 
 <h3>Product list</h3>
@@ -15,7 +24,7 @@
 			<div class="dropdown-menu" aria-labelledby="dropdownMenuButton">
 				@foreach (var item in ViewBag.Categories)
 				{
-					<a class="dropdown-item" asp-action="Product" asp-route-categoryId="@item.Id">@item.Title</a>	
+					<a class="dropdown-item" asp-action="Product" asp-all-route-data="categoryFilters" asp-route-categoryId="@item.Id">@item.Title</a>	
 				}
 			</div>
 		</div>
@@ -37,10 +46,10 @@
 				Sort by
 			</button>
 			<div class="dropdown-menu" aria-labelledby="dropdownMenuButtonSort">
-				<a class="dropdown-item" asp-action="Product" asp-route-sort="Price High to Low">Price High to Low</a>
-				<a class="dropdown-item" asp-action="Product" asp-route-sort="Price Low to High">Price Low to High</a>
-				<a class="dropdown-item" asp-action="Product" asp-route-sort="Name A to Z">Name A to Z</a>
-				<a class="dropdown-item" asp-action="Product" asp-route-sort="Name Z to A">Name Z to A</a>
+				<a class="dropdown-item" asp-action="Product" asp-all-route-data="sortFilters" asp-route-sort="Price High to Low">Price High to Low</a>
+				<a class="dropdown-item" asp-action="Product" asp-all-route-data="sortFilters" asp-route-sort="Price Low to High">Price Low to High</a>
+				<a class="dropdown-item" asp-action="Product" asp-all-route-data="sortFilters" asp-route-sort="Name A to Z">Name A to Z</a>
+				<a class="dropdown-item" asp-action="Product" asp-all-route-data="sortFilters" asp-route-sort="Name Z to A">Name Z to A</a>
 			</div>
 		</div>
 	</div>
@@ -96,3 +105,18 @@
 		</div>
 	}
 </div>
+
+@if (pages > 1)
+{
+    <nav aria-label="Product pages" class="my-3">
+        @if (current > 1)
+        {
+            <a asp-action="Product" asp-all-route-data="filters" asp-route-page="@(current - 1)">Previous</a>
+        }
+        <span class="mx-2">Page @current of @pages</span>
+        @if (current < pages)
+        {
+            <a asp-action="Product" asp-all-route-data="filters" asp-route-page="@(current + 1)">Next</a>
+        }
+    </nav>
+}

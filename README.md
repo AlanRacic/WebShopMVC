@@ -65,7 +65,7 @@ The storefront provides product browsing and discovery through Razor views.
 
 Products are loaded together with their associated images and category relationships.
 
-The current implementation performs catalog filtering, sorting and pagination in application memory after retrieving the product collection.
+EF Core applies category and price filters, sorting and pagination in SQL before loading the requested page and its images. Product ID breaks ties so equally priced or named products have a consistent order. The default page size is 20 and the maximum is 100.
 
 [View catalog implementation](WebShopMVC/Controllers/HomeController.cs) · [View product catalog](WebShopMVC/Views/Home/Product.cshtml)
 
@@ -124,14 +124,16 @@ Customers can provide separate shipping details or use the same address for bill
 
 ### Order creation workflow
 
-1. Retrieve the current session cart.
-2. Validate product availability and requested quantities.
-3. Resolve the authenticated customer's Identity identifier.
-4. Validate billing and shipping information.
-5. Create the order record.
-6. Convert cart items into associated order items.
-7. Update product inventory.
-8. Clear cart and checkout session data after successful processing.
+1. Load current prices, discounts and available quantities for the cart in one query.
+2. Ask the customer to review the cart if pricing or requested quantities have changed.
+3. Resolve the authenticated customer and validate billing and shipping details.
+4. Calculate the discounted total on the server and round the sum to two decimal places.
+5. Save the order, line items and stock adjustments in one EF Core transaction.
+6. Clear the session cart and checkout details only after the save succeeds.
+
+Price, discount and stock are optimistic concurrency tokens. If another request changes one of these values after validation, EF Core rolls back the checkout and the customer can review the cart again.
+
+[View checkout logic](WebShopMVC/Services/Checkout.cs)
 
 Order items retain the product identifier, quantity, unit price and discount recorded during checkout.
 
@@ -414,6 +416,18 @@ Default development addresses:
 Database migrations are applied automatically during startup.
 
 ---
+
+## Automated Tests
+
+Run the tests from the repository root with the .NET 10 SDK.
+
+```bash
+dotnet test WebShopMVC.Tests/WebShopMVC.Tests.csproj
+```
+
+The xUnit suite uses a fresh in-memory SQLite database per test. It covers discounted totals, stock conflicts between two checkouts, rollback of multi-item orders, invalid carts, admin edits and catalog pagination. A separate check compares the SQL Server model with the EF Core migration snapshot without connecting to a server.
+
+For SQL Server and browser verification, use the Docker Compose workflow above.
 
 ## Technology Stack
 

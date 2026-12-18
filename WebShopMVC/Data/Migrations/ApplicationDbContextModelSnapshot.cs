@@ -317,12 +317,15 @@ namespace WebShopMVC.Data.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("Discount")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(9,2)");
 
                     b.Property<decimal>("Price")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(9,2)");
 
                     b.Property<decimal>("Quantity")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(9,2)");
 
                     b.Property<string>("Title")
